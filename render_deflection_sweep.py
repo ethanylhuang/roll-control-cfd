@@ -22,6 +22,7 @@ import matplotlib
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 from matplotlib.collections import LineCollection
+from matplotlib.colors import TwoSlopeNorm
 from matplotlib.tri import Triangulation, LinearTriInterpolator
 
 ROOT = Path(__file__).resolve().parent
@@ -33,7 +34,9 @@ XL, YL = (-125.0, 35.0), (-45.0, 45.0)  # mm; view x = -z (downstream to the rig
 GX = np.linspace(*XL, 800)
 HEIGHT = 0.05 + 62.0*np.linspace(0, 1, 380)**1.7   # mm off the surface, clustered at the wall
 XX, HH = np.meshgrid(GX, HEIGHT)
-BG, FIN, TAB, FG = '#101923', '#c5ced8', '#ffb454', '#e6edf5'
+BG, FIN, TAB, FG = '#ffffff', '#7b838d', '#20262e', '#1b2027'   # panel, fin, tab, text and flow lines
+# Cool-to-warm diverging map centred on the free stream: slower than flight speed is blue, faster is red, undisturbed is grey.
+CMAP, NORM = 'coolwarm', TwoSlopeNorm(vmin=0.0, vcenter=0.9, vmax=1.3)
 FPS = 30
 # (duration s, target angle): hold, up, hold, down through zero, hold, back to neutral. 10 s total, loops cleanly.
 TIMELINE = [(0.5, 0), (3.0, 15), (0.5, 15), (4.0, -6), (0.5, -6), (1.5, 0)]
@@ -198,19 +201,19 @@ def render(i):
     w = (angle-ANGLES[lo])/(ANGLES[lo+1]-ANGLES[lo])
     field = G['fields'][lo]*(1-w)+G['fields'][lo+1]*w
     fig = plt.figure(figsize=(16, 9), dpi=120, facecolor=BG)
-    ax = fig.add_axes([0, 0, 1, 1], facecolor=BG)
+    ax = fig.add_axes([0, 0, 1, 1], facecolor=plt.get_cmap(CMAP)(0.0))   # still-air blue behind any uncovered sliver of the hinge gap
     sx = np.linspace(*XL, 640); seeds = np.linspace(0.9, 46, 30)
     lines, streaks = [], []
     for side, (surf, wall, sign) in enumerate(((top, wtop, 1), (bot, wbot, -1))):
-        mesh = ax.pcolormesh(XX, surf[None, :]+sign*HH, field[side, 0], shading='gouraud', cmap='turbo', vmin=0, vmax=1.3, rasterized=True)
+        mesh = ax.pcolormesh(XX, surf[None, :]+sign*HH, field[side, 0], shading='gouraud', cmap=CMAP, norm=NORM, rasterized=True)
         paths = trace(field[side], surf, wall, sign, seeds, sx)
         lines.extend(paths)
         for j, path in enumerate(paths):
             phase = np.mod(sx-XL[0]-t*STREAK_SPEED+(j+side*0.5)*3.7, STREAK_PERIOD)
             for start in np.flatnonzero((phase[:-1] > 3) & (phase[1:] <= 3)):
                 streaks.append(path[start:min(start+16, len(path))])
-    ax.add_collection(LineCollection(lines, colors=[(1, 1, 1, 0.22)], linewidths=0.65))
-    ax.add_collection(LineCollection(streaks, colors=[(1, 1, 1, 0.85)], linewidths=1.35))
+    ax.add_collection(LineCollection(lines, colors=[(0.1, 0.12, 0.15, 0.16)], linewidths=0.6))
+    ax.add_collection(LineCollection(streaks, colors=[(0.1, 0.12, 0.15, 0.62)], linewidths=1.2))
     for cuts, color in ((G['fin'], FIN), (tab, TAB)):
         low, high = envelope(cuts); ok = np.isfinite(low) & np.isfinite(high)
         ax.fill_between(GX, np.where(ok, low, np.nan), np.where(ok, high, np.nan), color=color, zorder=5, linewidth=0)
@@ -219,12 +222,14 @@ def render(i):
         real = section(TAGS[near], 'tab')
         ax.add_collection(LineCollection([np.column_stack((-s[:, 1], s[:, 0]))*1000 for s in real], colors='magenta', linewidths=0.8, zorder=6))
     if G['text']:
-        box = dict(facecolor=BG, edgecolor='none', alpha=0.72, boxstyle='round,pad=0.45')
-        ax.text(0.025, 0.955, f'Tab deflection  {angle:+5.1f}°', transform=ax.transAxes, color=FG, fontsize=24, fontweight='bold',
+        box = dict(facecolor=BG, edgecolor='none', alpha=0.82, boxstyle='round,pad=0.45')
+        ax.text(0.025, 0.955, f'Tab deflection  {angle:+5.1f}°', transform=ax.transAxes, color=FG, fontsize=22,
                 va='top', family='DejaVu Sans Mono', bbox=box, zorder=9)
         ax.text(0.025, 0.045, 'Mach 0.9 · steady CFD at 8 tab angles, blended between angles', transform=ax.transAxes, color=FG,
                 fontsize=13, va='bottom', bbox=box, zorder=9)
-        cax = fig.add_axes([0.79, 0.058, 0.18, 0.018]); cb = fig.colorbar(mesh, cax=cax, orientation='horizontal', ticks=[0, 0.5, 1.0, 1.3])
+        pad = fig.add_axes([0.772, 0.022, 0.216, 0.098], facecolor=BG, xticks=[], yticks=[]); pad.patch.set_alpha(0.82)
+        for spine in pad.spines.values(): spine.set_visible(False)
+        cax = fig.add_axes([0.79, 0.058, 0.18, 0.018]); cb = fig.colorbar(mesh, cax=cax, orientation='horizontal', ticks=[0, 0.5, 0.9, 1.3])
         cb.outline.set_edgecolor(FG); cb.ax.tick_params(colors=FG, labelsize=11, length=3)
         cax.set_title('Local Mach number', color=FG, fontsize=12, pad=5)
     ax.set(xlim=XL, ylim=YL, aspect='equal'); ax.set_axis_off()

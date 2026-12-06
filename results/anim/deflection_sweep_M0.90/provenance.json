@@ -1,0 +1,60 @@
+{
+  "kind": "Quasi-steady illustration from fixed-angle steady CFD, not a moving-tab transient",
+  "mach": "M0.90",
+  "source_angles_deg": [
+    -6,
+    0,
+    3,
+    6,
+    9,
+    10,
+    12,
+    15
+  ],
+  "source_cases": [
+    "runs_v4/dm06/M0.90_sealedcad_fine_opensides",
+    "runs_v4/d00/M0.90_sealedcad_fine_opensides",
+    "runs_v4/d03/M0.90_sealedcad_fine_opensides",
+    "runs_v4/d06/M0.90_sealedcad_fine_opensides",
+    "runs_v4/d09/M0.90_sealedcad_fine_opensides",
+    "runs_v4/d10/M0.90_sealedcad_fine_opensides",
+    "runs_v4/d12/M0.90_sealedcad_fine_opensides",
+    "runs_v4/d15/M0.90_sealedcad_fine_opensides"
+  ],
+  "slice_x_m": -0.0854,
+  "interpolation": "Linear in deflection between neighbouring steady fields, in surface-aligned coordinates on each side of the fin",
+  "geometry": "0-degree CAD tab section rotated about the hinge axis; fixed fin section",
+  "timeline_s_deg": [
+    [
+      0.5,
+      0
+    ],
+    [
+      3.0,
+      15
+    ],
+    [
+      0.5,
+      15
+    ],
+    [
+      4.0,
+      -6
+    ],
+    [
+      0.5,
+      -6
+    ],
+    [
+      1.5,
+      0
+    ]
+  ],
+  "streaks": "Dash travel is presentation only; streamlines are in-plane projections of a 3-D flow",
+  "fps": 30,
+  "resolution": [
+    1920,
+    1080
+  ],
+  "video": "results/anim/deflection_sweep_M0.90/fin_tab_sweep_M0.90.mp4"
+}

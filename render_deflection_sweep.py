@@ -82,25 +82,34 @@ def envelope(segments):
     return low, high
 
 
-def surfaces(cuts):
+def surfaces(cuts, te):
     """(wall_top, wall_bot, map_top, map_bot) over GX. wall_*: the solid's surfaces where there is solid (bridging the hinge
-    gap), and one shared line (held at the leading/trailing-edge mid height) upstream and downstream of it. map_*: the same
-    lines with their slope limited to 45 degrees by cutting into the solid, never out of it; these are the origin of the
-    surface-aligned coordinates, so steep faces (hinge pocket, trailing edge) do not shear the field into slivers."""
+    gap), and one shared line upstream and downstream of it: the leading-edge height upstream, the height of the trailing-edge
+    face centre te = (x, y) mm downstream. The trailing edge comes from the hinge rotation, not from the cut outline, because
+    the outline's last column lands anywhere on the slanted end face and makes the wake origin jump between frames.
+    map_*: the same lines with their slope limited to 45 degrees by cutting into the solid, never out of it; these are the
+    origin of the surface-aligned coordinates, so steep faces (hinge pocket, trailing edge) do not shear the field."""
     low, high = envelope(np.concatenate(cuts))
     valid = np.isfinite(low) & np.isfinite(high)
-    low, high = np.where(valid, low, 0.0), np.where(valid, high, 0.0)
-    first, last = np.flatnonzero(valid)[[0, -1]]
-    inside = (np.arange(len(GX)) >= first) & (np.arange(len(GX)) <= last)
-    mid = np.interp(GX, GX[valid], ((low+high)/2)[valid])
-    top = np.where(inside, np.interp(GX, GX[valid], high[valid]), mid)
-    bot = np.where(inside, np.interp(GX, GX[valid], low[valid]), mid)
+    first = np.flatnonzero(valid)[0]
+    top = np.interp(GX, GX[valid], high[valid]); bot = np.interp(GX, GX[valid], low[valid])
+    lead = (high[first]+low[first])/2
+    top = np.where(GX < GX[first], lead, np.where(GX > te[0], te[1], top))
+    bot = np.where(GX < GX[first], lead, np.where(GX > te[0], te[1], bot))
     step = GX[1]-GX[0]; mtop, mbot = top.copy(), bot.copy()
     for order in (range(1, len(GX)), range(len(GX)-2, -1, -1)):
         for k in order:
             n = k-1 if order.start == 1 else k+1
             mtop[k] = min(mtop[k], mtop[n]+step); mbot[k] = max(mbot[k], mbot[n]-step)
     return top, bot, mtop, mbot
+
+
+def trailing_edge(tab0, angle):
+    """(x, y) mm of the centre of the tab's end face: the 0-degree section's rearmost vertices, rotated about the hinge"""
+    pts = tab0.reshape(-1, 2); rear = pts[pts[:, 1] < pts[:, 1].min()+5e-5]
+    centre = np.array([[(rear[:, 0].min()+rear[:, 0].max())/2, rear[:, 1].mean()]])
+    y, z = rotate_tab(centre[None], angle)[0, 0]
+    return -z*1000, y*1000
 
 
 def rotate_tab(tab0, angle):
@@ -116,13 +125,13 @@ def load_sources(out):
     cache = out / 'sources/aligned_fields.npz'
     if cache.exists():
         return np.load(cache)['fields']
-    fields = []
-    for tag in TAGS:
+    fields = []; tab0 = section('d00', 'tab')
+    for tag, source_angle in zip(TAGS, ANGLES):
         p, d = read_vtp(out / f'sources/{tag}.vtp')
         xy = np.column_stack((-p[:, 2], p[:, 1]))*1000
         _, ids = np.unique(np.round(xy, 6), axis=0, return_index=True)
         tri = Triangulation(xy[ids, 0], xy[ids, 1])
-        _, _, top, bot = surfaces([section(tag, 'fins'), section(tag, 'tab')])
+        _, _, top, bot = surfaces([section(tag, 'fins'), section(tag, 'tab')], trailing_edge(tab0, source_angle))
         mach = np.linalg.norm(d['U'], axis=1)/np.sqrt(1.4*d['p']/d['rho'])
         sides = []
         for yy in (top[None, :]+HH, bot[None, :]-HH):
@@ -184,7 +193,7 @@ def init(out, text, check):
 def render(i):
     t = i/FPS; angle = angle_at(t)
     tab = rotate_tab(G['tab0'], angle)
-    wtop, wbot, top, bot = surfaces([G['fin'], tab])
+    wtop, wbot, top, bot = surfaces([G['fin'], tab], trailing_edge(G['tab0'], angle))
     lo = int(np.clip(np.searchsorted(ANGLES, angle, side='right')-1, 0, len(ANGLES)-2))
     w = (angle-ANGLES[lo])/(ANGLES[lo+1]-ANGLES[lo])
     field = G['fields'][lo]*(1-w)+G['fields'][lo+1]*w

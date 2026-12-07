@@ -1,63 +1,188 @@
 {
- "what": "CAD-style 3D view of the tab sweeping 0 -> +15 -> -6 -> 0 deg with sparse streamlines, lines only",
+ "what": "CAD-style 3D view of the tab sweeping 0 -> +15 -> -6 -> 0 deg with thin streamlines, lines only",
  "real_cfd": "streamlines traced by OpenFOAM streamLine in the final field of the 8 steady M0.90 sealedcad_fine_opensides cases (dm06, d00, d03, d06, d09, d10, d12, d15), same seeds in each",
  "interpolated": "between those 8 angles each line is a linear blend of its two neighbouring shapes at fixed axial stations; the tab is the 0 deg STL rotated about models_v4/hinge.json",
  "not_modelled": "no transient solve: unsteady shedding and servo-rate effects are absent; geometry is the sealed CFD surface (no servo pocket or linkage)",
- "seeds_mm": {
-  "camera_side": [
-   [
-    -100,
-    6
-   ],
-   [
-    -92.5,
-    6
-   ],
-   [
-    -87.5,
-    6
-   ],
-   [
-    -85,
-    6
-   ],
-   [
-    -82.5,
-    6
-   ],
-   [
-    -77.5,
-    6
-   ],
-   [
-    -70,
-    6
-   ],
-   [
-    -60,
-    6
-   ],
-   [
-    -50,
-    6
-   ]
+ "lines": 35,
+ "seeds_mm_xyz": [
+  [
+   -50,
+   -6,
+   160
   ],
-  "far_side": [
-   [
-    -87.5,
-    -6
-   ],
-   [
-    -85,
-    -6
-   ],
-   [
-    -82.5,
-    -6
-   ]
+  [
+   -60,
+   -6,
+   160
   ],
-  "plane_z": 160
- },
+  [
+   -70,
+   -6,
+   160
+  ],
+  [
+   -97.5,
+   -6,
+   160
+  ],
+  [
+   -95,
+   -6,
+   160
+  ],
+  [
+   -92.5,
+   -6,
+   160
+  ],
+  [
+   -90,
+   -6,
+   160
+  ],
+  [
+   -87.5,
+   -6,
+   160
+  ],
+  [
+   -85,
+   -6,
+   160
+  ],
+  [
+   -82.5,
+   -6,
+   160
+  ],
+  [
+   -80,
+   -6,
+   160
+  ],
+  [
+   -77.5,
+   -6,
+   160
+  ],
+  [
+   -75,
+   -6,
+   160
+  ],
+  [
+   -72.5,
+   -6,
+   160
+  ],
+  [
+   -92.5,
+   6,
+   160
+  ],
+  [
+   -90,
+   6,
+   160
+  ],
+  [
+   -87.5,
+   6,
+   160
+  ],
+  [
+   -85,
+   6,
+   160
+  ],
+  [
+   -82.5,
+   6,
+   160
+  ],
+  [
+   -80,
+   6,
+   160
+  ],
+  [
+   -77.5,
+   6,
+   160
+  ],
+  [
+   -95,
+   -6.5,
+   78
+  ],
+  [
+   -92.5,
+   -6.5,
+   78
+  ],
+  [
+   -90,
+   -6.5,
+   78
+  ],
+  [
+   -87.5,
+   -6.5,
+   78
+  ],
+  [
+   -85,
+   -6.5,
+   78
+  ],
+  [
+   -82.5,
+   -6.5,
+   78
+  ],
+  [
+   -80,
+   -6.5,
+   78
+  ],
+  [
+   -77.5,
+   -6.5,
+   78
+  ],
+  [
+   -75,
+   -6.5,
+   78
+  ],
+  [
+   -90,
+   6.5,
+   78
+  ],
+  [
+   -87.5,
+   6.5,
+   78
+  ],
+  [
+   -85,
+   6.5,
+   78
+  ],
+  [
+   -82.5,
+   6.5,
+   78
+  ],
+  [
+   -80,
+   6.5,
+   78
+  ]
+ ],
+ "line_width_px": 2.2,
+ "line_alpha": 0.92,
  "timeline": [
   [
    0.5,
@@ -90,28 +215,33 @@
   1600,
   1000
  ],
+ "camera_name": "side",
  "camera": {
   "focal": [
-   -0.076,
-   -0.004,
-   0.022
+   -0.085,
+   -0.014,
+   0.0
   ],
   "dir": [
-   -0.34,
-   0.52,
-   -0.78
+   -0.86,
+   -0.42,
+   -0.28
   ],
-  "dist": 0.215,
+  "dist": 0.2,
   "up": [
    0,
-   1,
+   -1,
    0
   ],
   "angle": 30
+ },
+ "onscreen_shift_px_0_to_15": {
+  "max": 124,
+  "median": 46
  },
  "scripts": [
   "sample_streamlines_3d.sh",
   "render_tab_streamlines_3d.py"
  ],
- "rendered_in_s": 35.2
+ "rendered_in_s": 44.5
 }

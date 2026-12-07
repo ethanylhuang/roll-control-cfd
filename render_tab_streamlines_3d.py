@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""render_tab_streamlines_3d.py: CAD-style 3D view of the fin tab sweeping through its range, with a sparse set of streamlines.
+"""render_tab_streamlines_3d.py: CAD-style 3D view of the fin tab sweeping through its range, with thin streamlines.
 
 Built only from the finished steady cases (no transient run). sample_streamlines_3d.sh traces streamlines from the SAME seed
 points at each of the 8 fixed deflections; here every line is resampled at common axial stations (all tracks are monotone in z)
@@ -9,9 +9,9 @@ Geometry is the CFD surface (sealed CAD: no servo pocket), shaded like the Onsha
 fields. Sampling runs where runs_v4 lives (the Mac mini); rendering runs anywhere with vtk + numpy (pip install vtk) and ffmpeg,
 given results/anim/tab_streamlines_3d_<mach>/sources/*.vtp and models_v4/.
 
-  python render_tab_streamlines_3d.py [--mach M0.90] [--preview 0 15 -6] [--check] [--gif]
+  python render_tab_streamlines_3d.py [--mach M0.90] [--preview 0 15 -6] [--camera NAME] [--check] [--gif]
 """
-import argparse, base64, json, re, subprocess, sys, time
+import argparse, base64, json, re, subprocess, time
 from pathlib import Path
 import numpy as np
 import vtk
@@ -20,15 +20,26 @@ HERE = Path(__file__).resolve().parent
 ANGLES = [-6, 0, 3, 6, 9, 10, 12, 15]
 TAGS = ['dm06', 'd00', 'd03', 'd06', 'd09', 'd10', 'd12', 'd15']
 HINGE = json.loads((HERE / 'models_v4/hinge.json').read_text())
-STATIONS = np.concatenate([np.linspace(0.16, 0.06, 60, endpoint=False), np.linspace(0.06, -0.06, 240, endpoint=False), np.linspace(-0.06, -0.30, 160)])
+STATIONS = np.concatenate([np.linspace(0.16, 0.078, 50, endpoint=False), np.linspace(0.078, -0.08, 316, endpoint=False), np.linspace(-0.08, -0.30, 140)])
 FPS, SIZE, SS = 30, (1600, 1000), 2                      # output size; rendered SS x larger and scaled down for clean edges
 TIMELINE = [(0.5, 0), (3.0, 15), (0.5, 15), (4.0, -6), (0.5, -6), (1.5, 0)]   # (seconds, angle reached at the end), 10 s loop
-# seed (x mm, y mm) of the lines shown, out of the 27 x 20 traced. +y is the camera side; tab spans x = -89.4 ... -81.4
-NEAR = [(-100, 6), (-92.5, 6), (-87.5, 6), (-85, 6), (-82.5, 6), (-77.5, 6), (-70, 6), (-60, 6), (-50, 6)]
-FAR = [(-87.5, -6), (-85, -6), (-82.5, -6)]
+# Seeds (x mm, y mm, z mm) of the lines shown, out of the 670 traced. The camera is on the -y face; the tab spans x = -89.4 ... -81.4
+# and the fin faces are at y = +/-5. "far" seeds start 20 mm upstream of the fin (the blunt leading edge lifts them ~5 mm off the
+# face); "rake" seeds start 1.5 mm above the face just aft of the leading edge, so they run close to the surface over the tab.
+band = [-97.5, -95, -92.5, -90, -87.5, -85, -82.5, -80, -77.5, -75, -72.5]
+SEEDS = ([(x, -6, 160) for x in (-50, -60, -70)] + [(x, -6, 160) for x in band] + [(x, 6, 160) for x in band[2:9]]
+         + [(x, -6.5, 78) for x in band[1:10]] + [(x, 6.5, 78) for x in band[3:8]])
 COL = dict(bg=(1, 1, 1), fins=(0.19, 0.34, 0.66), body=(0.56, 0.77, 0.90), aft=(0.93, 0.93, 0.93), tab=(0.66, 0.67, 0.68), edge=(0.05, 0.07, 0.12),
            line=(0.90, 0.33, 0.13))
-CAM = dict(focal=(-0.076, -0.004, 0.022), dir=(-0.34, 0.52, -0.78), dist=0.215, up=(0, 1, 0), angle=30)   # dir: focal -> camera
+LINE_WIDTH, LINE_ALPHA = 2.2, 0.92
+# dir: unit-ish vector from the focal point to the camera. -y is up on screen so that the flow (towards -z) runs left to right
+# when the tabbed fin (on -x) is seen from outboard, and +15 deg (trailing edge towards -y) reads as "up".
+CAMERAS = dict(
+    aft=dict(focal=(-0.076, -0.004, 0.022), dir=(-0.34, 0.52, -0.78), dist=0.215, up=(0, 1, 0), angle=30),          # first version: along the flow
+    side=dict(focal=(-0.085, -0.014, 0.000), dir=(-0.86, -0.42, -0.28), dist=0.20, up=(0, -1, 0), angle=30),       # chosen: from outboard, 25 deg above the fin
+    quarter=dict(focal=(-0.085, -0.008, 0.000), dir=(-0.74, -0.48, -0.47), dist=0.20, up=(0, -1, 0), angle=30),
+    high=dict(focal=(-0.085, -0.008, 0.000), dir=(-0.70, -0.62, -0.35), dist=0.20, up=(0, -1, 0), angle=30))
+CAMERA = 'side'
 
 
 def read_tracks(path):
@@ -41,18 +52,16 @@ def read_tracks(path):
 
 
 def load_lines(out):
-    """[angle, line, station, xyz] for the selected seeds, each track resampled at STATIONS (x, y interpolated in z)."""
-    want = [(x, y) for x, y in NEAR + FAR]
-    lines = np.zeros((len(ANGLES), len(want), len(STATIONS), 3))
+    """[angle, line, station, xyz] for SEEDS, each track resampled at STATIONS (x, y interpolated in z); NaN upstream of a seed."""
+    lines = np.full((len(ANGLES), len(SEEDS), len(STATIONS), 3), np.nan)
     for a, tag in enumerate(TAGS):
-        tracks = read_tracks(out / 'sources' / f'{tag}.vtp')
-        seeds = np.array([t[0, :2] for t in tracks]) * 1000
-        for k, (x, y) in enumerate(want):
-            t = tracks[int(np.argmin(np.hypot(seeds[:, 0] - x, seeds[:, 1] - y)))]
-            assert np.hypot(*(t[0, :2] * 1000 - (x, y))) < 0.01, f'{tag}: no track seeded at {x}, {y}'
-            assert (np.diff(t[:, 2]) < 1e-7).all() and t[-1, 2] < STATIONS[-1] + 1e-4, f'{tag} seed {x},{y}: track not monotone or short'
-            z = t[::-1, 2]
-            lines[a, k] = np.c_[np.interp(STATIONS, z, t[::-1, 0]), np.interp(STATIONS, z, t[::-1, 1]), STATIONS]
+        tracks = read_tracks(out / 'sources' / f'{tag}.vtp'); starts = np.array([t[0] for t in tracks]) * 1000
+        for k, seed in enumerate(SEEDS):
+            t = tracks[int(np.argmin(np.linalg.norm(starts - seed, axis=1)))]
+            assert np.linalg.norm(t[0] * 1000 - seed) < 0.01, f'{tag}: no track seeded at {seed}'
+            assert (np.diff(t[:, 2]) < 1e-7).all() and t[-1, 2] < STATIONS[-1] + 1e-4, f'{tag} seed {seed}: track not monotone or short'
+            z, ok = t[::-1, 2], STATIONS <= t[0, 2] + 1e-9
+            lines[a, k, ok] = np.c_[np.interp(STATIONS[ok], z, t[::-1, 0]), np.interp(STATIONS[ok], z, t[::-1, 1]), STATIONS[ok]]
     return lines
 
 
@@ -85,6 +94,10 @@ def stl(path):
     return c.GetOutput()
 
 
+def verts(poly):
+    return np.array([poly.GetPoint(i) for i in range(poly.GetNumberOfPoints())])
+
+
 def solid(ren, poly, colour, edges=True, feature=28):
     n = vtk.vtkPolyDataNormals(); n.SetInputData(poly); n.SetFeatureAngle(feature); n.SplittingOn(); n.ConsistencyOn(); n.Update()
     m = vtk.vtkPolyDataMapper(); m.SetInputData(n.GetOutput()); m.ScalarVisibilityOff()
@@ -115,7 +128,7 @@ def split_z(poly, z0):
 
 
 class Scene:
-    def __init__(self, lines, width=None):
+    def __init__(self, lines, camera=CAMERA):
         vtk.vtkMapper.SetResolveCoincidentTopologyToPolygonOffset()
         self.lines, self.ren, self.win = lines, vtk.vtkRenderer(), vtk.vtkRenderWindow()
         self.win.SetOffScreenRendering(1); self.win.AddRenderer(self.ren); self.win.SetSize(SIZE[0] * SS, SIZE[1] * SS); self.win.SetMultiSamples(0)
@@ -126,30 +139,33 @@ class Scene:
         solid(self.ren, stl(models / 'rocket_fins.stl'), COL['fins'])
         solid(self.ren, stl(models / 'rocket_slot.stl'), COL['fins'], edges=False)
         self.tab = solid(self.ren, stl(models / 'rocket_tab.stl'), COL['tab'])
-        # streamlines: one polyline each, plain colour, fading in over the first stations so they do not start abruptly in mid-air
+        # streamlines: one polyline each over its valid stations, plain colour, fading in after its seed so it does not start abruptly
         n, m = lines.shape[1], lines.shape[2]
         self.pts = vtk.vtkPoints(); self.pts.SetNumberOfPoints(n * m)
-        cells, rgba = vtk.vtkCellArray(), vtk.vtkUnsignedCharArray(); rgba.SetNumberOfComponents(4)
-        fade = np.clip((0.150 - STATIONS) / 0.035, 0, 1) * np.clip((STATIONS + 0.30) / 0.06, 0, 1)
+        cells, rgba = vtk.vtkCellArray(), vtk.vtkUnsignedCharArray(); rgba.SetNumberOfComponents(4); rgba.SetNumberOfTuples(n * m)
+        self.valid = ~np.isnan(lines[0, :, :, 0])
         for k in range(n):
-            cells.InsertNextCell(m)
+            idx = np.flatnonzero(self.valid[k]); z0 = STATIONS[idx[0]]; ramp = 0.035 if z0 > 0.1 else 0.018
+            fade = np.clip((z0 - 0.004 - STATIONS) / ramp, 0, 1) * np.clip((STATIONS + 0.30) / 0.06, 0, 1) * LINE_ALPHA
+            cells.InsertNextCell(len(idx))
             for j in range(m):
-                cells.InsertCellPoint(k * m + j); rgba.InsertNextTuple4(*(int(255 * c) for c in COL['line']), int(255 * fade[j]))
+                rgba.SetTuple4(k * m + j, *(int(255 * c) for c in COL['line']), int(255 * fade[j]))
+            for j in idx: cells.InsertCellPoint(k * m + int(j))
         self.poly = vtk.vtkPolyData(); self.poly.SetPoints(self.pts); self.poly.SetLines(cells); self.poly.GetPointData().SetScalars(rgba)
         lm = vtk.vtkPolyDataMapper(); lm.SetInputData(self.poly); lm.SetColorModeToDirectScalars()
-        la = vtk.vtkActor(); la.SetMapper(lm); la.GetProperty().SetLineWidth((width or 3.0) * SS); la.GetProperty().LightingOff(); la.ForceTranslucentOn()
+        la = vtk.vtkActor(); la.SetMapper(lm); la.GetProperty().SetLineWidth(LINE_WIDTH * SS); la.GetProperty().LightingOff(); la.ForceTranslucentOn()
         self.ren.AddActor(la)
-        cam = self.ren.GetActiveCamera(); d = np.array(CAM['dir'], float); d /= np.linalg.norm(d)
-        cam.SetFocalPoint(*CAM['focal']); cam.SetPosition(*(np.array(CAM['focal']) + CAM['dist'] * d)); cam.SetViewUp(*CAM['up']); cam.SetViewAngle(CAM['angle'])
+        c = CAMERAS[camera]; cam = self.ren.GetActiveCamera(); d = np.array(c['dir'], float); d /= np.linalg.norm(d)
+        cam.SetFocalPoint(*c['focal']); cam.SetPosition(*(np.array(c['focal']) + c['dist'] * d)); cam.SetViewUp(*c['up']); cam.SetViewAngle(c['angle'])
         self.ren.ResetCameraClippingRange()
-        self.ren.RemoveAllLights()
-        for pos, inten in (((0.2, 1.0, -0.6), 0.75), ((-1.0, 0.5, -0.2), 0.35), ((0.3, -0.6, -1.0), 0.25)):
-            l = vtk.vtkLight(); l.SetLightTypeToSceneLight(); l.SetPositional(False); l.SetPosition(*pos); l.SetFocalPoint(0, 0, 0); l.SetIntensity(inten); self.ren.AddLight(l)
+        self.ren.RemoveAllLights()                         # lights fixed to the camera (x right, y up, z towards the viewer), so any view is lit alike
+        for pos, inten in (((-0.5, 0.9, 1.0), 0.72), ((0.9, 0.1, 0.8), 0.33), ((0.0, -0.8, 0.6), 0.22)):
+            l = vtk.vtkLight(); l.SetLightTypeToCameraLight(); l.SetPositional(False); l.SetPosition(*pos); l.SetFocalPoint(0, 0, 0); l.SetIntensity(inten); self.ren.AddLight(l)
 
     def set(self, angle):
         t = vtk.vtkTransform(); t.Translate(*HINGE['point']); t.RotateWXYZ(angle, *HINGE['axis']); t.Translate(*(-np.array(HINGE['point'])))
         for a in self.tab: a.SetUserTransform(t)
-        p = blend(self.lines, angle).reshape(-1, 3)
+        p = np.nan_to_num(blend(self.lines, angle)).reshape(-1, 3)
         for i, q in enumerate(p): self.pts.SetPoint(i, *q)
         self.pts.Modified(); self.poly.Modified()
 
@@ -158,38 +174,59 @@ class Scene:
         w = vtk.vtkWindowToImageFilter(); w.SetInput(self.win); w.SetInputBufferTypeToRGB(); w.ReadFrontBufferOff(); w.Update()
         o = vtk.vtkPNGWriter(); o.SetFileName(str(path)); o.SetInputData(w.GetOutput()); o.Write()
 
+    def project(self, p):
+        """World points -> output-image pixels (x right, y down)."""
+        self.win.Render(); out = np.full(p.shape[:-1] + (2,), np.nan)
+        for i in np.ndindex(p.shape[:-1]):
+            if not np.isnan(p[i][0]):
+                self.ren.SetWorldPoint(*p[i], 1.0); self.ren.WorldToDisplay(); d = self.ren.GetDisplayPoint()
+                out[i] = d[0] / SS, SIZE[1] - d[1] / SS
+        return out
+
+    def wake_shift(self, a0=0.0, a1=15.0):
+        """On-screen movement (output px) of each line between two angles, over the stations that are inside the frame."""
+        p0, p1 = self.project(blend(self.lines, a0)), self.project(blend(self.lines, a1))
+        inside = (p0[..., 0] > 0) & (p0[..., 0] < SIZE[0]) & (p0[..., 1] > 0) & (p0[..., 1] < SIZE[1]) & (STATIONS < 0.02)
+        d = np.where(inside, np.linalg.norm(p1 - p0, axis=-1), np.nan)
+        return np.nanmax(d, axis=1)
+
 
 def check(lines):
-    """Rotated 0 deg tab against the exported tabs, and blended lines against the rotated tab box (5 mm half-thickness)."""
-    v0 = np.array([stl(HERE / 'models_v4/d00/rocket_tab.stl').GetPoint(i) for i in range(stl(HERE / 'models_v4/d00/rocket_tab.stl').GetNumberOfPoints())])
-    lo0, hi0 = tab_local(v0, 0).min(0), tab_local(v0, 0).max(0)
+    """Rotated 0 deg tab against the exported tabs, blended lines against the rotated tab box and the fin slab, and smoothness."""
+    v0 = tab_local(verts(stl(HERE / 'models_v4/d00/rocket_tab.stl')), 0); lo0, hi0 = v0.min(0), v0.max(0)
     for ang, tag in zip(ANGLES, TAGS):
-        p = stl(HERE / f'models_v4/{tag}/rocket_tab.stl'); v = tab_local(np.array([p.GetPoint(i) for i in range(p.GetNumberOfPoints())]), ang)
+        v = tab_local(verts(stl(HERE / f'models_v4/{tag}/rocket_tab.stl')), ang)
         print(f'{tag}: exported tab vs rotated 0 deg tab, bounding-box mismatch {1000 * max(abs(v.min(0) - lo0).max(), abs(v.max(0) - hi0).max()):.3f} mm')
-    worst = 1e9
+    worst, fin = 1e9, 1e9
     for ang in np.arange(-6, 15.01, 0.25):
-        q = tab_local(blend(lines, ang), ang)
+        b = blend(lines, ang); q = tab_local(b, ang)
         inside = (q[..., 0] > lo0[0]) & (q[..., 0] < hi0[0]) & (q[..., 2] > lo0[2]) & (q[..., 2] < hi0[2])
         if inside.any(): worst = min(worst, (np.abs(q[..., 1][inside]) - hi0[1]).min())
+        over = (b[..., 2] > 0.0525) & (b[..., 2] < 0.078)       # fin slab ahead of the hinge, aft of the rake (faces at y = +/-5 mm)
+        fin = min(fin, (np.abs(b[..., 1][over]) - 0.005).min())
     print(f'closest any blended line comes to the tab faces over the sweep: {1000 * worst:+.2f} mm (negative = inside the tab)')
-    step = np.abs(np.diff(lines, axis=0)).max(axis=(1, 2, 3)) * 1000
+    print(f'closest any blended line comes to the fin faces ahead of the tab: {1000 * fin:+.2f} mm')
     n = int(round(sum(d for d, _ in TIMELINE) * FPS)); f = np.array([blend(lines, angle_at(i / FPS)) for i in range(n + 1)])
-    d = np.abs(np.diff(f, axis=0)).max(axis=(1, 2, 3)) * 1000
-    print(f'largest line movement between consecutive frames: {d.max():.2f} mm (median of moving frames {np.median(d[d > 0]):.2f} mm); loop seam {1000 * np.abs(f[-1] - f[0]).max():.3f} mm')
+    d = np.nanmax(np.abs(np.diff(f, axis=0)), axis=(1, 2, 3)) * 1000
+    print(f'largest line movement between consecutive frames: {d.max():.2f} mm (median of moving frames {np.median(d[d > 0]):.2f} mm); loop seam {1000 * np.nanmax(np.abs(f[-1] - f[0])):.3f} mm')
+    step = np.nanmax(np.abs(np.diff(lines, axis=0)), axis=(1, 2, 3)) * 1000
     print('largest line movement between neighbouring CFD angles (mm):', ' '.join(f'{a}->{b}: {s:.1f}' for a, b, s in zip(ANGLES, ANGLES[1:], step)))
+    for name in CAMERAS:
+        s = Scene(lines, name).wake_shift()
+        print(f'camera {name:8s}: on-screen line shift 0 -> +15 deg, px at {SIZE[0]}x{SIZE[1]}: max {np.nanmax(s):.0f}, median over lines {np.nanmedian(s):.0f}, lines moving > 20 px: {(s > 20).sum()}/{len(s)}')
 
 
 def main():
     ap = argparse.ArgumentParser(); ap.add_argument('--mach', default='M0.90'); ap.add_argument('--preview', nargs='*', type=float)
-    ap.add_argument('--check', action='store_true'); ap.add_argument('--gif', action='store_true'); a = ap.parse_args()
+    ap.add_argument('--camera', default=CAMERA, choices=list(CAMERAS)); ap.add_argument('--check', action='store_true'); ap.add_argument('--gif', action='store_true'); a = ap.parse_args()
     out = HERE / f'results/anim/tab_streamlines_3d_{a.mach}'; lines = load_lines(out)
     if a.check: return check(lines)
-    sc = Scene(lines)
+    sc = Scene(lines, a.camera)
     scale = ['-vf', f'scale={SIZE[0]}:{SIZE[1]}:flags=lanczos']
     if a.preview is not None:
         for ang in a.preview or [0.0]:
-            sc.set(ang); raw = out / f'preview_{ang:+05.1f}_raw.png'; sc.save(raw)
-            subprocess.run(['ffmpeg', '-v', 'error', '-y', '-i', str(raw), *scale, str(out / f'preview_{ang:+05.1f}.png')], check=True); raw.unlink()
+            sc.set(ang); raw = out / f'preview_{a.camera}_{ang:+05.1f}_raw.png'; sc.save(raw)
+            subprocess.run(['ffmpeg', '-v', 'error', '-y', '-i', str(raw), *scale, str(out / f'preview_{a.camera}_{ang:+05.1f}.png')], check=True); raw.unlink()
         return
     frames = out / 'frames'; frames.mkdir(exist_ok=True); n = int(round(sum(d for d, _ in TIMELINE) * FPS)); t0 = time.time()
     for i in range(n):
@@ -197,16 +234,18 @@ def main():
     mp4 = out / f'tab_streamlines_3d_{a.mach}.mp4'
     subprocess.run(['ffmpeg', '-v', 'error', '-y', '-framerate', str(FPS), '-i', str(frames / 'f%04d.png'), *scale, '-c:v', 'libx264', '-crf', '17', '-pix_fmt', 'yuv420p', str(mp4)], check=True)
     if a.gif:
-        vf = f'fps=20,scale=960:-1:flags=lanczos,split[a][b];[a]palettegen=max_colors=256:stats_mode=full:reserve_transparent=0[p];[b][p]paletteuse=dither=sierra2_4a:diff_mode=rectangle'
+        vf = 'fps=20,scale=960:-1:flags=lanczos,split[a][b];[a]palettegen=max_colors=256:stats_mode=full:reserve_transparent=0[p];[b][p]paletteuse=dither=sierra2_4a:diff_mode=rectangle'
         subprocess.run(['ffmpeg', '-v', 'error', '-y', '-i', str(mp4), '-vf', vf, '-loop', '0', str(mp4.with_suffix('.gif'))], check=True)
     for f in frames.glob('f*.png'): f.unlink()
     frames.rmdir()
+    shift = sc.wake_shift()
     (out / 'provenance.json').write_text(json.dumps(dict(
-        what='CAD-style 3D view of the tab sweeping 0 -> +15 -> -6 -> 0 deg with sparse streamlines, lines only',
+        what='CAD-style 3D view of the tab sweeping 0 -> +15 -> -6 -> 0 deg with thin streamlines, lines only',
         real_cfd=f'streamlines traced by OpenFOAM streamLine in the final field of the 8 steady {a.mach} sealedcad_fine_opensides cases ({", ".join(TAGS)}), same seeds in each',
         interpolated='between those 8 angles each line is a linear blend of its two neighbouring shapes at fixed axial stations; the tab is the 0 deg STL rotated about models_v4/hinge.json',
         not_modelled='no transient solve: unsteady shedding and servo-rate effects are absent; geometry is the sealed CFD surface (no servo pocket or linkage)',
-        seeds_mm=dict(camera_side=NEAR, far_side=FAR, plane_z=160), timeline=TIMELINE, fps=FPS, frames=n, size=SIZE, camera=CAM,
+        lines=len(SEEDS), seeds_mm_xyz=SEEDS, line_width_px=LINE_WIDTH, line_alpha=LINE_ALPHA, timeline=TIMELINE, fps=FPS, frames=n, size=SIZE, camera_name=a.camera, camera=CAMERAS[a.camera],
+        onscreen_shift_px_0_to_15=dict(max=round(float(np.nanmax(shift))), median=round(float(np.nanmedian(shift)))),
         scripts=['sample_streamlines_3d.sh', 'render_tab_streamlines_3d.py'], rendered_in_s=round(time.time() - t0, 1)), indent=1))
     print(mp4, f'{mp4.stat().st_size / 1e6:.1f} MB')
 

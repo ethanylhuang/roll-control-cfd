@@ -44,3 +44,7 @@ runs_v5cam_bt/
 # full solver logs (multi-MB each); summaries/coefficients are kept
 **/log.*
 *-error.log
+
+# per-angle samples for the animations - regenerate with sample_*.sh
+results/anim/*/sources/
+results/anim/**/*.gif
